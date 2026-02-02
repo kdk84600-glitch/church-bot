@@ -1,6 +1,6 @@
 import gspread
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from config import SHEET_NAME, logger
 
 # --- DB 연결 함수 ---
@@ -149,35 +149,6 @@ def resolve_homonyms(sheet, raw_name):
             new_name = raw_name + char
             
         sheet.update_cell(item["row_num"], idx_name + 1, new_name)
-
-# --- [관리자용] 대기 중인 예약 가져오기 ---
-def get_pending_reservations():
-    """상태가 '대기'인 모든 예약 행을 가져옵니다."""
-    try:
-        sh = get_db().worksheet("Reservations")
-        rows = sh.get_all_values()
-        
-        if len(rows) < 2: return []
-        
-        header = rows[0]
-        try:
-            idx_status = header.index("상태")
-        except ValueError:
-            return []
-        
-        pending_list = []
-        for i, row in enumerate(rows[1:]):
-            # 행 번호(i+2)를 함께 저장해야 수정하기 쉽습니다. (1행은 헤더)
-            if len(row) > idx_status and row[idx_status] == "대기":
-                pending_list.append({
-                    "row_num": i + 2,
-                    "data": row,
-                    "header": header
-                })
-        return pending_list
-    except Exception as e:
-        logger.error(f"대기 예약 조회 실패: {e}")
-        return []
 
 # --- [관리자용] 대기 중인 예약 가져오기 (날짜 지난 것 제외) ---
 def get_pending_reservations():
@@ -330,6 +301,142 @@ def get_today_reservations():
     except Exception as e:
         logger.error(f"오늘 예약 조회 실패: {e}")
         return []
+
+# --- [이용자] 현재 예약 정보 가져오기 ---
+def get_user_current_reservation(user_name):
+    """
+    특정 사용자의 오늘 예약 중 현재 진행 중이거나 앞으로 예정된 예약을 반환합니다.
+    """
+    try:
+        sh = get_db().worksheet("Reservations")
+        rows = sh.get_all_values()
+
+        if len(rows) < 2:
+            return []
+
+        header = rows[0]
+        try:
+            idx_date = header.index("날짜")
+            idx_start = header.index("시작시간")
+            idx_end = header.index("종료시간")
+            idx_name = header.index("예약자명")
+            idx_status = header.index("상태")
+        except ValueError:
+            return []
+
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        now = datetime.now()
+
+        results = []
+        for row in rows[1:]:
+            if len(row) <= idx_name or row[idx_name] != user_name:
+                continue
+            if row[idx_status] == "취소":
+                continue
+            if row[idx_date] != today_str:
+                continue
+
+            try:
+                start_dt = datetime.strptime(
+                    f"{row[idx_date]} {row[idx_start]}",
+                    "%Y-%m-%d %H:%M"
+                )
+                end_dt = datetime.strptime(
+                    f"{row[idx_date]} {row[idx_end]}",
+                    "%Y-%m-%d %H:%M"
+                )
+            except ValueError:
+                continue
+
+            if end_dt >= now:
+                results.append(row)
+
+        return results
+    except Exception as e:
+        logger.error(f"현재 예약 조회 실패: {e}")
+        return []
+
+# --- [이용자] 종료된 예약 여부 확인 ---
+def check_finished_reservation(user_name):
+    """
+    사용자의 예약 중 종료 시간이 지난 항목이 있는지 확인합니다.
+    """
+    try:
+        sh = get_db().worksheet("Reservations")
+        rows = sh.get_all_values()
+
+        if len(rows) < 2:
+            return False
+
+        header = rows[0]
+        try:
+            idx_date = header.index("날짜")
+            idx_end = header.index("종료시간")
+            idx_name = header.index("예약자명")
+            idx_status = header.index("상태")
+        except ValueError:
+            return False
+
+        now = datetime.now()
+        for row in rows[1:]:
+            if len(row) <= idx_name or row[idx_name] != user_name:
+                continue
+            if row[idx_status] in {"취소", "거절"}:
+                continue
+
+            try:
+                end_dt = datetime.strptime(
+                    f"{row[idx_date]} {row[idx_end]}",
+                    "%Y-%m-%d %H:%M"
+                )
+            except ValueError:
+                continue
+
+            if end_dt <= now:
+                return True
+        return False
+    except Exception as e:
+        logger.error(f"종료 예약 확인 실패: {e}")
+        return False
+
+# --- [자동 청소] 날짜 지난 대기 예약 삭제 ---
+def clean_expired_reservations():
+    """
+    상태가 '대기'이고 예약 날짜가 지난 항목을 삭제합니다.
+    반환: 삭제된 행 수
+    """
+    try:
+        sh = get_db().worksheet("Reservations")
+        rows = sh.get_all_values()
+
+        if len(rows) < 2:
+            return 0
+
+        header = rows[0]
+        try:
+            idx_status = header.index("상태")
+            idx_date = header.index("날짜")
+        except ValueError:
+            return 0
+
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        delete_rows = []
+
+        for i, row in enumerate(rows[1:], start=2):
+            if len(row) <= idx_status:
+                continue
+            if row[idx_status] != "대기":
+                continue
+            if row[idx_date] < today_str:
+                delete_rows.append(i)
+
+        for row_num in reversed(delete_rows):
+            sh.delete_rows(row_num)
+
+        return len(delete_rows)
+    except Exception as e:
+        logger.error(f"지난 대기 예약 삭제 실패: {e}")
+        return 0
     
 # [database.py] 맨 아래에 추가
 
