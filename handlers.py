@@ -14,17 +14,19 @@ from config import (
 )
 
 from database import (
-    get_db, get_user_by_chat_id, check_duplicate, resolve_homonyms,
-    get_pending_reservations, update_reservation_status, get_chat_id_by_name,
-    get_available_rooms, get_talent_list, get_today_reservations,
-    get_statistics, get_all_chat_ids
-)
-
-from database import (
-    get_db, get_user_by_chat_id, check_duplicate, resolve_homonyms,
-    get_pending_reservations, update_reservation_status, get_chat_id_by_name,
-    get_available_rooms, get_talent_list, get_today_reservations,
-    get_statistics # <- 추가
+    clean_expired_reservations,
+    get_all_chat_ids,
+    get_available_rooms,
+    get_chat_id_by_name,
+    get_db,
+    get_pending_reservations,
+    get_statistics,
+    get_talent_list,
+    get_today_reservations,
+    get_user_by_chat_id,
+    check_duplicate,
+    resolve_homonyms,
+    update_reservation_status,
 )
 # -----------------------------------------------------------
 # [기본] 시작 및 메뉴 핸들러
@@ -183,6 +185,7 @@ async def show_my_reservations(update: Update, context: ContextTypes.DEFAULT_TYP
 
     await update.message.reply_text("⏳ 예약 내역을 불러오는 중입니다...")
     try:
+        clean_expired_reservations()
         sh = get_db().worksheet("Reservations")
         rows = sh.get_all_values()
         if len(rows) < 2:
@@ -393,18 +396,6 @@ async def receive_res_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(MESSAGES["cancel"])
     return await show_main_menu(update, context)
-
-# [handlers.py] 맨 아래 '관리자 모드' 전체를 이 코드로 교체하세요.
-
-# -----------------------------------------------------------
-# [기능 5] 관리자 모드 (Admin) - 기능 개선판
-# -----------------------------------------------------------
-from database import (
-    get_db, get_user_by_chat_id, check_duplicate, resolve_homonyms,
-    get_pending_reservations, update_reservation_status, get_chat_id_by_name,
-    get_available_rooms, get_talent_list, get_statistics, get_all_chat_ids
-    get_today_reservations # <- 이거 추가
-)
 
 async def admin_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
